@@ -13,15 +13,26 @@ button{padding:10px 12px;border:0;border-radius:6px;background:#4a90e2;color:#ff
 </style></head><body>
 <form id="f" autocomplete="off"><h1>PeauFine</h1><p>Accès réservé.</p>
 <label for="pw" style="font-size:13px;color:#a1a9b2">Mot de passe</label><input id="pw" type="password" autocomplete="current-password" autofocus required>
+<label style="display:flex;gap:8px;align-items:center;font-size:13px;color:#a1a9b2"><input id="rm" type="checkbox" checked style="width:auto"> Se souvenir sur ce poste</label>
 <button id="go" type="submit">Ouvrir</button><div class="err" id="err" role="alert"></div></form>
 <script>
 (function(){ 'use strict';
-  var d=function(s){ return Uint8Array.from(atob(s),function(c){ return c.charCodeAt(0); }); };
+  var d=function(s){ return Uint8Array.from(atob(s),function(c){ return c.charCodeAt(0); }); }, b64=function(u){ var s=''; u=new Uint8Array(u); for(var i=0;i<u.length;i++) s+=String.fromCharCode(u[i]); return btoa(s); };
+  var KEY='peaufine-cle-v1'; // clé AES dérivée (jamais le mot de passe), avec le sel de la publication ; « ?oublier » l'efface
+  var store={ get:function(){ try{ return JSON.parse(localStorage.getItem(KEY)||'null'); }catch(e){ return null; } }, set:function(v){ try{ localStorage.setItem(KEY,JSON.stringify(v)); }catch(e){} }, del:function(){ try{ localStorage.removeItem(KEY); }catch(e){} } };
+  if(/[?&]oublier(?:[=&]|$)/.test(location.search)) store.del();
+  var open_=async function(pkg,key){ var html=new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:d(pkg.iv)},key,d(pkg.ct))); document.open(); document.write(html); document.close(); };
+  var pkgP=fetch('app.enc',{cache:'no-store'}).then(function(r){ return r.json(); });
+  // ouverture directe si ce poste a retenu la clé de cette publication (même sel)
+  (async function(){ var s=store.get(); if(!s||!s.k) return; var f=document.getElementById('f'); f.style.opacity='.5';
+    try{ var pkg=await pkgP; if(s.salt!==pkg.salt) throw 0; var key=await crypto.subtle.importKey('raw',d(s.k),'AES-GCM',false,['decrypt']); await open_(pkg,key); }
+    catch(x){ store.del(); f.style.opacity=''; } })();
   document.getElementById('f').addEventListener('submit',async function(e){ e.preventDefault(); var b=document.getElementById('go'), er=document.getElementById('err'); b.disabled=true; er.textContent=''; b.textContent='Ouverture…';
-    try{ var pkg=await (await fetch('app.enc',{cache:'no-store'})).json(); var pw=new TextEncoder().encode(document.getElementById('pw').value);
+    try{ var pkg=await pkgP; var pw=new TextEncoder().encode(document.getElementById('pw').value);
       var base=await crypto.subtle.importKey('raw',pw,'PBKDF2',false,['deriveKey']);
-      var key=await crypto.subtle.deriveKey({name:'PBKDF2',salt:d(pkg.salt),iterations:pkg.iter,hash:'SHA-256'},base,{name:'AES-GCM',length:256},false,['decrypt']);
+      var key=await crypto.subtle.deriveKey({name:'PBKDF2',salt:d(pkg.salt),iterations:pkg.iter,hash:'SHA-256'},base,{name:'AES-GCM',length:256},true,['decrypt']);
       var html=new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:d(pkg.iv)},key,d(pkg.ct)));
+      if(document.getElementById('rm').checked) store.set({salt:pkg.salt,k:b64(await crypto.subtle.exportKey('raw',key))}); else store.del();
       document.open(); document.write(html); document.close();
     }catch(x){ er.textContent='Mot de passe incorrect.'; b.disabled=false; b.textContent='Ouvrir'; document.getElementById('pw').select(); }
   });
